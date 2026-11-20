@@ -1,0 +1,60 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Loan filter tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      # Optional: a stable signing key from repository secrets, so new APKs install over old ones.
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.UNBOTHERED_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/unbothered.p12"
+            echo "UNBOTHERED_KEYSTORE_PATH=$RUNNER_TEMP/unbothered.p12" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        env:
+          UNBOTHERED_VERSION_CODE: ${{ github.run_number }}
+          UNBOTHERED_VERSION_NAME: 0.1.${{ github.run_number }}
+          UNBOTHERED_KEYSTORE_PASSWORD: ${{ secrets.UNBOTHERED_KEYSTORE_PASSWORD }}
+          UNBOTHERED_KEY_ALIAS: ${{ secrets.UNBOTHERED_KEY_ALIAS }}
+          UNBOTHERED_KEY_PASSWORD: ${{ secrets.UNBOTHERED_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk unbothered-0.1.${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unbothered-apk
+          path: unbothered-*.apk
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.${{ github.run_number }}" unbothered-0.1.${{ github.run_number }}.apk \
+            --title "Unbothered 0.1.${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7}. Download on the phone and open it to install."

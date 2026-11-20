@@ -1,0 +1,30 @@
+name: Create signing key
+
+# Run once by hand. It makes a new release key and uploads it as a private, short-lived
+# download. Copy the two values into repository secrets, then delete the run.
+on:
+  workflow_dispatch:
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Generate key
+        run: |
+          umask 077
+          mkdir out
+          PASS=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)
+          keytool -genkeypair -keystore unbothered.p12 -storetype PKCS12 -alias unbothered \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" -dname "CN=Unbothered"
+          base64 -w0 unbothered.p12 > out/UNBOTHERED_KEYSTORE_BASE64.txt
+          printf '%s' "$PASS" > out/UNBOTHERED_KEYSTORE_PASSWORD.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unbothered-signing-key
+          path: out/
+          retention-days: 1
