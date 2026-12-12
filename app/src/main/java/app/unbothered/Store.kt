@@ -53,12 +53,13 @@ object Store {
     private const val KEY_UNKNOWN = "unknown_mode"
     private const val KEY_PRIVATE_DECLINE = "private_decline"
     private const val KEY_REPEAT = "allow_repeat"
-    private const val KEY_DELIVERY = "delivery_days"
+    private const val KEY_EXPECTED = "expected_calls"
     private const val KEY_NAMES = "recognized_names"
     private const val KEY_FTC = "use_ftc"
     private const val KEY_ONBOARDED = "onboarded_v2"
     private const val KEY_TRUSTED = "trusted"
     private const val KEY_BLOCKED = "blocked"
+    private const val KEY_FLAGGED = "pixel_flagged"
     private const val KEY_DELIVERY_UNTIL = "delivery_until"
     private const val KEY_DELIVERY_WHY = "delivery_why"
     private const val MAX_LOG = 400
@@ -77,7 +78,7 @@ object Store {
                 .getOrDefault(UnknownMode.SILENT),
             privateDecline = p.getBoolean(KEY_PRIVATE_DECLINE, false),
             repeatRings = p.getBoolean(KEY_REPEAT, true),
-            deliveryDays = p.getBoolean(KEY_DELIVERY, true),
+            expectedCalls = p.getBoolean(KEY_EXPECTED, true),
             recognizedNamesRing = p.getBoolean(KEY_NAMES, true),
             useFtc = p.getBoolean(KEY_FTC, true),
         )
@@ -87,7 +88,7 @@ object Store {
     fun setUnknown(c: Context, v: UnknownMode) = prefs(c).edit().putString(KEY_UNKNOWN, v.name).apply()
     fun setPrivateDecline(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_PRIVATE_DECLINE, v).apply()
     fun setRepeat(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_REPEAT, v).apply()
-    fun setDeliveryDays(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_DELIVERY, v).apply()
+    fun setExpectedCalls(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_EXPECTED, v).apply()
     fun setRecognizedNames(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_NAMES, v).apply()
     fun setUseFtc(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_FTC, v).apply()
 
@@ -101,9 +102,16 @@ object Store {
     fun isTrusted(c: Context, number: Long?) = number != null && number.toString() in numbers(c, KEY_TRUSTED)
     fun isBlocked(c: Context, number: Long?) = number != null && number.toString() in numbers(c, KEY_BLOCKED)
 
+    /** Numbers Pixel labeled as spam on an earlier call: declined from then on. */
+    fun isFlagged(c: Context, number: Long?) = number != null && number.toString() in numbers(c, KEY_FLAGGED)
+
+    fun flag(c: Context, number: Long) =
+        prefs(c).edit().putStringSet(KEY_FLAGGED, HashSet(numbers(c, KEY_FLAGGED) + number.toString())).apply()
+
     fun trust(c: Context, number: Long) = prefs(c).edit()
         .putStringSet(KEY_TRUSTED, HashSet(numbers(c, KEY_TRUSTED) + number.toString()))
         .putStringSet(KEY_BLOCKED, HashSet(numbers(c, KEY_BLOCKED) - number.toString()))
+        .putStringSet(KEY_FLAGGED, HashSet(numbers(c, KEY_FLAGGED) - number.toString()))
         .apply()
 
     fun block(c: Context, number: Long) = prefs(c).edit()
@@ -114,9 +122,10 @@ object Store {
     fun forget(c: Context, number: Long) = prefs(c).edit()
         .putStringSet(KEY_BLOCKED, HashSet(numbers(c, KEY_BLOCKED) - number.toString()))
         .putStringSet(KEY_TRUSTED, HashSet(numbers(c, KEY_TRUSTED) - number.toString()))
+        .putStringSet(KEY_FLAGGED, HashSet(numbers(c, KEY_FLAGGED) - number.toString()))
         .apply()
 
-    // ---- delivery day ----
+    // ---- ride or delivery in progress ----
 
     fun deliveryUntil(c: Context): Long = prefs(c).getLong(KEY_DELIVERY_UNTIL, 0L)
     fun deliveryWhy(c: Context): String = prefs(c).getString(KEY_DELIVERY_WHY, "") ?: ""

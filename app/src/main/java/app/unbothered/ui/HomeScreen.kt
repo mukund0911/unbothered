@@ -48,9 +48,10 @@ fun HomeScreen(
     onSeeAll: () -> Unit,
 ) {
     LazyColumn(
+        modifier = Modifier.padding(top = padding.calculateTopPadding()),
         contentPadding = PaddingValues(
             start = 22.dp, end = 22.dp,
-            top = padding.calculateTopPadding() + 8.dp,
+            top = 8.dp,
             bottom = padding.calculateBottomPadding() + 24.dp,
         ),
     ) {
@@ -139,9 +140,9 @@ private fun DeliveryCard(until: Long, why: String, onEnd: () -> Unit) {
         IconTile(Ic.Box, C.GreenSoft, C.Green)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Delivery day · unknown calls ring", style = T.rowTitle)
+            Text("Ride or delivery in progress", style = T.rowTitle)
             Text(
-                "Until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(until))}" +
+                "Unknown callers ring until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(until))}" +
                     if (why.isNotBlank()) " · $why" else "",
                 style = T.small, maxLines = 2,
             )

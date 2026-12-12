@@ -44,9 +44,10 @@ fun ActivityScreen(
     val days = shown.groupBy { dayLabel(it.id) }
 
     LazyColumn(
+        modifier = Modifier.padding(top = padding.calculateTopPadding()),
         contentPadding = PaddingValues(
             start = 22.dp, end = 22.dp,
-            top = padding.calculateTopPadding() + 8.dp,
+            top = 8.dp,
             bottom = padding.calculateBottomPadding() + 24.dp,
         ),
     ) {

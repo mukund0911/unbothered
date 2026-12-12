@@ -16,7 +16,10 @@ phone; the only download is the FTC's public complaint list, once a day.
 
 ## How a call is decided
 
-The first rule that applies wins (`core/Decision.kt`, tested in `RulesTest`):
+The first rule that applies wins (`core/Decision.kt`, tested in `RulesTest`). There are three tiers:
+hard trust rings at once, spam evidence declines, and soft trust never rings on its own. A
+soft-trust call starts silently and rings about 1.5 s later only if Pixel's incoming-call screen
+hasn't labeled it as spam, so spam can't ride in on an Uber trip or a redial.
 
 | Rule | Result |
 |---|---|
@@ -25,14 +28,24 @@ The first rule that applies wins (`core/Decision.kt`, tested in `RulesTest`):
 | You blocked the number | Declined |
 | Caller ID failed the carrier's STIR/SHAKEN check | Declined |
 | You marked it "Let it ring" | Rings |
-| You've called it, or talked to it for 30 s or more | Rings |
+| You've called it (connected 10 s+), or talked to it for 30 s+ | Rings |
+| Pixel labeled it as spam on an earlier call | Declined |
 | Reported to the FTC for debt/loan calls, or reported twice, in 30 days | Declined |
-| Second call within 5 minutes | Rings |
-| Delivery day ("Out for delivery", "Driver on the way" alert) | Rings |
+| Second call within 5 minutes | Soft: rings unless Pixel flags it |
+| A ride or delivery is in progress | Soft: rings unless Pixel flags it |
 | Reported to the FTC once for something else | Silent |
 | Private number | Silent (or Declined, in Settings) |
-| The carrier sent a real name (a business or person) | Rings |
-| Anything else | Silent, and it rings if Pixel's incoming-call screen shows a real name |
+| The carrier sent a real name (a business or person) | Soft: rings unless Pixel flags it |
+| Anything else | Silent; rings if Pixel shows a real name, stays silent if Pixel shows a spam label |
+
+Whenever Pixel shows a spam label on a screened call, that number is declined from then on.
+
+Rides and deliveries: "Out for delivery" or "arriving today" opens a window until midnight;
+"Your driver is on the way", "Your Dasher is nearby" and similar open one for an hour. A
+finished trip ("Thanks for riding", "You've arrived") or a delivered meal closes the hour window.
+
+Ringing a silent call follows the phone's ringer mode and Do Not Disturb, never plays over a call
+you're already on (a short buzz instead), and stops when you answer, decline or press power.
 
 Every call from a number you haven't saved is listed in Activity. Tap one to see why it was
 handled that way and what the phone knew: the carrier's caller name, the name Pixel showed, the

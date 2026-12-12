@@ -1,125 +1,189 @@
 package app.unbothered
 
 import android.app.Notification
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import app.unbothered.core.Action
 import app.unbothered.core.CallerName
+import app.unbothered.core.ExpectedCalls
 import app.unbothered.core.Reason
 import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * Reads two kinds of notifications (it never changes or hides any):
- *  1. Pixel's incoming-call notification, to learn the name Pixel recognized for a screened
- *     call. If the call started silently and the name looks real, it rings the call.
- *  2. Delivery alerts ("Out for delivery", "Your driver is on the way"), which open a window
- *     in which unknown callers ring normally.
+ * Reads notifications; it never changes or hides any.
+ *
+ * 1. Pixel's incoming-call screen, for a call Unbothered started silently:
+ *    - a spam label ("Suspected spam", "Scam likely"): keep it silent and decline the number next time;
+ *    - a "probably fine" call (ride in progress, second call, real carrier name): ring it after a
+ *      short pause, so Google's caller-ID lookup has time to add a spam label first;
+ *    - an unknown caller that Pixel names ("Butterflyxm"): ring it.
+ *    Pixel can fill the name in a moment after the call appears, so every update is re-read,
+ *    and ringing stops if a spam label shows up late.
+ * 2. Ride and delivery alerts, which open (or close) a window in which unknown callers may ring.
  */
 class NotificationWatcher : NotificationListenerService() {
 
-    private var ringingKey: String? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var callKey: String? = null       // the incoming-call notification we're following
+    private var callId: Long = 0L              // the screened call it belongs to
+    private var ringing = false
+    private var spamSeen = false
+    private var ringScheduled: Runnable? = null
+
+    override fun onListenerConnected() { connected = true }
+
+    override fun onListenerDisconnected() {
+        connected = false
+        reset()
+    }
+
+    override fun onDestroy() {
+        connected = false
+        reset()
+        super.onDestroy()
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
             if (sbn.packageName == packageName) return
             val n = sbn.notification ?: return
-            if (isIncomingCall(sbn, n)) onIncomingCall(sbn, n) else onOther(sbn, n)
+            if (isPhoneApp(sbn.packageName)) {
+                if (n.category == Notification.CATEGORY_CALL) onIncomingCall(sbn, n)
+                return
+            }
+            onOther(sbn, n)
         } catch (e: Exception) {
             // Never let a parsing problem affect calls.
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.key == ringingKey) stopRinging()
+        if (sbn.key == callKey) reset()
     }
 
-    override fun onListenerDisconnected() {
-        stopRinging()
-    }
-
-    private fun isIncomingCall(sbn: StatusBarNotification, n: Notification): Boolean {
-        val pkg = sbn.packageName
-        val phoneApp = pkg.contains("dialer", true) || pkg.contains("telecom", true) || pkg.endsWith(".phone")
-        return phoneApp && n.category == Notification.CATEGORY_CALL
-    }
+    private fun isPhoneApp(pkg: String) =
+        pkg.contains("dialer", true) || pkg.contains("telecom", true) || pkg.endsWith(".phone") ||
+            pkg.contains("incallui", true)
 
     private fun onIncomingCall(sbn: StatusBarNotification, n: Notification) {
-        val extras = n.extras
-        // Once the call is answered the notification switches to a running timer.
-        val answered = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
-        if (answered) {
-            if (sbn.key == ringingKey) stopRinging()
+        val e = n.extras
+        // Answered: the notification switches to a running timer.
+        if (e.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) {
+            if (sbn.key == callKey) reset()
             return
         }
         val pending = Pending.get() ?: return
-        val t = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val x = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        // Pixel puts the caller in the title and "Incoming call" in the text; allow for the reverse.
-        val title = if (t.isNotEmpty() && !t.contains("incoming", true)) t else x
-        if (title.isEmpty()) return
-        val raw = listOf(t, x).filter { it.isNotEmpty() }.joinToString(" | ")
+        if (callKey != sbn.key || callId != pending.id) {
+            reset()
+            callKey = sbn.key
+            callId = pending.id
+        }
 
-        val existing = Store.calls(this).firstOrNull { it.id == pending.id } ?: return
-        if (existing.pixelRaw != raw) Store.update(this, pending.id) { it.copy(pixelName = title, pixelRaw = raw) }
+        val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = e.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val sub = e.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val raw = listOf(title, text, sub).filter { it.isNotEmpty() }.joinToString(" | ")
+        val name = if (title.isNotEmpty() && !title.contains("incoming", true)) title else text
 
-        if (pending.upgradeOnName && ringingKey == null && CallerName.looksReal(title)) {
-            Store.update(this, pending.id) { it.copy(action = Action.RING, reason = Reason.RECOGNIZED_NAME) }
-            ringingKey = sbn.key
-            Ringer.start(this)
+        // If the screen shows a number, it must be the screened call's number.
+        val shown = Regex("[+\\d][\\d\\s().-]{6,}\\d").find(raw)?.value?.let { app.unbothered.core.Phone.key(it) }
+        if (shown != null && pending.number != null && shown != pending.number) return
+
+        val record = Store.calls(this).firstOrNull { it.id == pending.id } ?: return
+        if (record.pixelRaw != raw) Store.update(this, pending.id) { it.copy(pixelName = name, pixelRaw = raw) }
+
+        if (CallerName.isSpamLabel(raw)) {
+            if (!spamSeen) {
+                spamSeen = true
+                cancelScheduledRing()
+                if (ringing) { Ringer.stop(); ringing = false }
+                pending.number?.let { Store.flag(this, it) }
+                Store.update(this, pending.id) { it.copy(action = Action.SILENT, reason = Reason.PIXEL_SPAM) }
+            }
+            return
+        }
+        if (spamSeen || ringing || ringScheduled != null) return
+
+        when {
+            pending.ringAfterCheck -> {
+                // Give Google's caller-ID lookup a moment to label spam before ringing.
+                val r = Runnable {
+                    ringScheduled = null
+                    if (!spamSeen && callId == pending.id) startRinging(pending.id, null)
+                }
+                ringScheduled = r
+                handler.postDelayed(r, CHECK_DELAY_MS)
+            }
+            pending.upgradeOnName && CallerName.looksReal(name) -> startRinging(pending.id, Reason.RECOGNIZED_NAME)
         }
     }
 
-    private fun stopRinging() {
-        ringingKey = null
-        Ringer.stop()
-        Pending.clear()
+    private fun startRinging(id: Long, reason: Reason?) {
+        if (Ringer.start(this)) ringing = true
+        Store.update(this, id) { it.copy(action = Action.RING, reason = reason ?: it.reason) }
+    }
+
+    private fun cancelScheduledRing() {
+        ringScheduled?.let { handler.removeCallbacks(it) }
+        ringScheduled = null
+    }
+
+    private fun reset() {
+        cancelScheduledRing()
+        if (ringing) Ringer.stop()
+        ringing = false
+        spamSeen = false
+        callKey = null
+        callId = 0L
     }
 
     private fun onOther(sbn: StatusBarNotification, n: Notification) {
-        if (!Store.settings(this).deliveryDays) return
+        if (!Store.settings(this).expectedCalls) return
         val e = n.extras
+        val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = listOfNotNull(
             e.getCharSequence(Notification.EXTRA_TITLE),
             e.getCharSequence(Notification.EXTRA_TEXT),
             e.getCharSequence(Notification.EXTRA_BIG_TEXT),
-        ).joinToString(" ").lowercase()
-        if (text.isBlank()) return
+        ).joinToString(" ")
+        val signal = ExpectedCalls.classify(text)
+        if (signal == ExpectedCalls.Signal.NONE) return
 
         val app = try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
         } catch (ex: Exception) {
             sbn.packageName
         }
-        val now = System.currentTimeMillis()
-        when {
-            ALL_DAY.any { it in text } -> {
+        val why = "$app: ${title.ifBlank { text }.take(60)}"
+        when (signal) {
+            ExpectedCalls.Signal.UNTIL_MIDNIGHT -> {
                 val zone = ZoneId.systemDefault()
                 val midnight = LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                Store.openDeliveryWindow(this, midnight, "$app: ${firstLine(e)}")
+                Store.openDeliveryWindow(this, midnight, why)
             }
-            SOON.any { it in text } -> Store.openDeliveryWindow(this, now + HOUR, "$app: ${firstLine(e)}")
+            ExpectedCalls.Signal.FOR_AN_HOUR -> Store.openDeliveryWindow(this, System.currentTimeMillis() + HOUR, why)
+            ExpectedCalls.Signal.CLOSE -> {
+                // A finished ride or meal ends its own window, but not a package expected later today.
+                if (Store.deliveryUntil(this) - System.currentTimeMillis() <= HOUR + 60_000) Store.closeDeliveryWindow(this)
+            }
+            ExpectedCalls.Signal.NONE -> Unit
         }
     }
 
-    private fun firstLine(e: android.os.Bundle): String =
-        (e.getCharSequence(Notification.EXTRA_TITLE) ?: e.getCharSequence(Notification.EXTRA_TEXT) ?: "")
-            .toString().take(60)
-
     companion object {
         private const val HOUR = 60 * 60 * 1000L
+        private const val CHECK_DELAY_MS = 1_500L
 
-        // Rings until midnight.
-        private val ALL_DAY = listOf(
-            "out for delivery", "arriving today", "arrives today", "delivery today", "will be delivered today",
-            "scheduled for delivery today", "expected today",
-        )
+        /** Whether Android has this listener running right now. */
+        @Volatile var connected = false
+            private set
 
-        // Rings for the next hour.
-        private val SOON = listOf(
-            "arriving soon", "arriving in", "on the way", "on its way", "is nearby", "is near",
-            "driver is", "your dasher", "your shopper", "your courier", "courier is", "is approaching",
-            "about to arrive", "almost there", "will call you", "is calling you", "picked up your order",
-        )
+        /** Whether notification access is granted (the listener will run). */
+        fun granted(c: android.content.Context): Boolean =
+            android.provider.Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners")
+                .orEmpty().contains(c.packageName)
     }
 }

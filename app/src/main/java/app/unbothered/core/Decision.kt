@@ -13,11 +13,13 @@ enum class Reason {
     TRUSTED_BY_YOU,
     CALLED_BEFORE,
     TALKED_BEFORE,
+    PIXEL_FLAGGED_BEFORE,
     FTC_DEBT,
     FTC_REPEATED,
     REPEAT_CALLER,
-    DELIVERY_DAY,
+    EXPECTED_CALL,
     RECOGNIZED_NAME,
+    PIXEL_SPAM,
     FTC_ONCE,
     PRIVATE_NUMBER,
     UNKNOWN,
@@ -35,39 +37,52 @@ data class Settings(
     val unknown: UnknownMode = UnknownMode.SILENT,
     val privateDecline: Boolean = false,
     val repeatRings: Boolean = true,
-    val deliveryDays: Boolean = true,
+    val expectedCalls: Boolean = true,
     val recognizedNamesRing: Boolean = true,
     val useFtc: Boolean = true,
 )
 
 /** Everything known about a call at the moment it arrives. */
 data class CallFacts(
-    val number: Long?,                    // null = private / withheld / short code
+    val number: Long?,                    // null = private / withheld
     val isContact: Boolean?,              // null = couldn't check (no permission)
     val carrierName: String? = null,
     val verification: Verification = Verification.UNSUPPORTED,
     val blockedByYou: Boolean = false,
     val trustedByYou: Boolean = false,
-    val calledBefore: Boolean = false,
-    val talkedBefore: Boolean = false,    // answered an earlier call and talked >= 30 s
+    val calledBefore: Boolean = false,    // an outgoing call to it connected for 10 s or more
+    val talkedBefore: Boolean = false,    // answered an earlier call from it and talked 30 s or more
+    val pixelFlaggedBefore: Boolean = false,
     val repeatWithinMinutes: Boolean = false,
     val emergencyRecently: Boolean = false,
-    val deliveryWindow: Boolean = false,
+    val expectedWindow: Boolean = false,  // a ride or delivery is in progress
     val ftc: FtcHit? = null,
+    /** Can we read Pixel's incoming-call screen (notification access granted and connected)? */
+    val canCheckPixel: Boolean = true,
 )
 
+/**
+ * @param ringAfterCheck the call starts silently and rings a moment later, unless Pixel's
+ *   incoming-call screen labels it as spam. Used for every "probably fine" stranger.
+ * @param upgradeOnName the call stays silent, but rings if Pixel shows a real name for it.
+ */
 data class Decision(
     val action: Action,
     val reason: Reason,
-    /** True when the call starts silently but should ring if Pixel shows a real name for it. */
+    val ringAfterCheck: Boolean = false,
     val upgradeOnName: Boolean = false,
 )
 
 /**
  * The rules, in order. The first that applies wins. Pure function: no Android, fully tested.
  *
- * Principle: decline only with good reason to distrust, ring with good reason to trust,
- * and let everything else ring silently (on screen, no sound) so nothing is lost.
+ * Three tiers:
+ *  - Hard trust (contacts, people you've called or talked to, your own "Let it ring") rings at once.
+ *  - Spam evidence (your block, faked caller ID, Pixel's spam label, FTC reports) declines.
+ *  - Soft trust (second call, ride or delivery in progress, a real caller name) never rings on its
+ *    own: the call starts silently and rings only once Pixel has had its say. So spam can't ride
+ *    in on an Uber trip or a repeat dial.
+ * Everyone else rings silently: on screen, no sound.
  */
 object Rules {
     fun decide(f: CallFacts, s: Settings): Decision {
@@ -83,12 +98,18 @@ object Rules {
         if (f.calledBefore) return Decision(Action.RING, Reason.CALLED_BEFORE)
         if (f.talkedBefore) return Decision(Action.RING, Reason.TALKED_BEFORE)
 
+        if (f.pixelFlaggedBefore) return Decision(Action.DECLINE, Reason.PIXEL_FLAGGED_BEFORE)
         val ftc = if (s.useFtc) f.ftc else null
         if (ftc != null && ftc.debt) return Decision(Action.DECLINE, Reason.FTC_DEBT)
         if (ftc != null && ftc.reports >= 2) return Decision(Action.DECLINE, Reason.FTC_REPEATED)
 
-        if (s.repeatRings && f.repeatWithinMinutes && f.number != null) return Decision(Action.RING, Reason.REPEAT_CALLER)
-        if (s.deliveryDays && f.deliveryWindow && f.number != null) return Decision(Action.RING, Reason.DELIVERY_DAY)
+        fun soft(r: Reason) =
+            if (f.canCheckPixel) Decision(Action.SILENT, r, ringAfterCheck = true) else Decision(Action.RING, r)
+
+        if (f.number != null) {
+            if (s.repeatRings && f.repeatWithinMinutes) return soft(Reason.REPEAT_CALLER)
+            if (s.expectedCalls && f.expectedWindow) return soft(Reason.EXPECTED_CALL)
+        }
 
         if (ftc != null) return Decision(Action.SILENT, Reason.FTC_ONCE)
 
@@ -97,14 +118,15 @@ object Rules {
             else Decision(Action.SILENT, Reason.PRIVATE_NUMBER)
         }
 
-        if (s.recognizedNamesRing && CallerName.looksReal(f.carrierName)) {
-            return Decision(Action.RING, Reason.RECOGNIZED_NAME)
-        }
+        if (s.recognizedNamesRing && CallerName.looksReal(f.carrierName)) return soft(Reason.RECOGNIZED_NAME)
 
         return when (s.unknown) {
-            UnknownMode.RING -> Decision(Action.RING, Reason.UNKNOWN)
+            UnknownMode.RING -> soft(Reason.UNKNOWN)
             UnknownMode.DECLINE -> Decision(Action.DECLINE, Reason.UNKNOWN)
-            UnknownMode.SILENT -> Decision(Action.SILENT, Reason.UNKNOWN, upgradeOnName = s.recognizedNamesRing)
+            UnknownMode.SILENT -> Decision(
+                Action.SILENT, Reason.UNKNOWN,
+                upgradeOnName = s.recognizedNamesRing && f.canCheckPixel,
+            )
         }
     }
 }

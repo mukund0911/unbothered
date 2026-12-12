@@ -36,15 +36,15 @@ fun SettingsScreen(
     onUnknown: (UnknownMode) -> Unit,
     onPrivateDecline: (Boolean) -> Unit,
     onRepeat: (Boolean) -> Unit,
-    onDelivery: (Boolean) -> Unit,
+    onExpected: (Boolean) -> Unit,
     onNames: (Boolean) -> Unit,
     onFtc: (Boolean) -> Unit,
     onFtcUpdate: () -> Unit,
     onSetup: () -> Unit,
 ) {
     Column(
-        Modifier.verticalScroll(rememberScrollState())
-            .padding(start = 22.dp, end = 22.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
+        Modifier.padding(top = padding.calculateTopPadding()).verticalScroll(rememberScrollState())
+            .padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
     ) {
         Text("Settings", style = T.display, modifier = Modifier.padding(bottom = 18.dp))
 
@@ -56,7 +56,7 @@ fun SettingsScreen(
         CardBox {
             SettingRow(
                 "Unknown numbers",
-                "Silent shows the call on screen with no sound, so nothing is lost and nothing goes to voicemail.",
+                "Silent shows the call on screen with no sound. If you don't answer, it goes to voicemail like any missed call.",
                 below = {
                     Segmented(
                         listOf("Silent" to UnknownMode.SILENT, "Decline" to UnknownMode.DECLINE, "Ring" to UnknownMode.RING),
@@ -72,14 +72,14 @@ fun SettingsScreen(
             )
         }
 
-        GroupLabel("Automatic")
+        GroupLabel("Automatic, unless Pixel or the FTC flags the caller as spam")
         CardBox {
             SettingRow("Ring for recognized names", "If the carrier or Pixel shows a real name, like a business, the call rings") {
                 Toggle(s.recognizedNamesRing, onNames)
             }
             RowDivider()
-            SettingRow("Delivery days", "After an \"Out for delivery\" or \"Driver on the way\" alert, unknown calls ring") {
-                Toggle(s.deliveryDays, onDelivery)
+            SettingRow("Rides and deliveries", "While a ride or delivery is in progress, unknown callers ring. Drivers call from changing numbers") {
+                Toggle(s.expectedCalls, onExpected)
             }
             RowDivider()
             SettingRow("Second call rings", "If an unknown number calls again within 5 minutes") { Toggle(s.repeatRings, onRepeat) }

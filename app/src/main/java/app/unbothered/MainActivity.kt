@@ -178,7 +178,7 @@ private fun App() {
                 onUnknown = { Store.setUnknown(ctx, it) },
                 onPrivateDecline = { Store.setPrivateDecline(ctx, it) },
                 onRepeat = { Store.setRepeat(ctx, it) },
-                onDelivery = { Store.setDeliveryDays(ctx, it) },
+                onExpected = { Store.setExpectedCalls(ctx, it) },
                 onNames = { Store.setRecognizedNames(ctx, it) },
                 onFtc = { Store.setUseFtc(ctx, it) },
                 onFtcUpdate = { FtcList.updateNow(ctx) },

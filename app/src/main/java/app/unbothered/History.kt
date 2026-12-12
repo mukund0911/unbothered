@@ -13,6 +13,7 @@ object History {
     private const val YEAR_MS = 365L * 24 * 60 * 60 * 1000
     private const val EMERGENCY_WINDOW_MS = 48L * 60 * 60 * 1000
     private const val TALKED_SECONDS = 30
+    private const val CALLED_SECONDS = 10
 
     data class Facts(val calledBefore: Boolean, val talkedBefore: Boolean, val emergencyRecently: Boolean)
 
@@ -52,7 +53,8 @@ object History {
                     }
                     if (number == null || Phone.key(raw) != number) continue
                     when (type) {
-                        CallLog.Calls.OUTGOING_TYPE -> called = true
+                        // Only calls that connected: a quick callback to check who rang doesn't count.
+                        CallLog.Calls.OUTGOING_TYPE -> if (cur.getInt(2) >= CALLED_SECONDS) called = true
                         CallLog.Calls.INCOMING_TYPE -> if (cur.getInt(2) >= TALKED_SECONDS) talked = true
                     }
                 }

@@ -42,6 +42,7 @@ class ScreeningService : CallScreeningService() {
         val raw = d.handle?.schemeSpecificPart.orEmpty()
         val presented = d.handlePresentation == TelecomManager.PRESENTATION_ALLOWED && raw.isNotBlank()
         val number = if (presented) Phone.key(raw) else null
+        val showsNumber = presented && number != null
 
         val carrierName = if (d.callerDisplayNamePresentation == TelecomManager.PRESENTATION_ALLOWED) {
             d.callerDisplayName.orEmpty().trim()
@@ -55,7 +56,7 @@ class ScreeningService : CallScreeningService() {
             }
         } else Verification.UNSUPPORTED
 
-        val isContact = if (presented) History.isContact(this, raw) else false
+        val isContact = if (showsNumber) History.isContact(this, raw) else false
         val history = History.facts(this, number)
         val ftc = FtcList.lookup(this, number)
 
@@ -68,22 +69,34 @@ class ScreeningService : CallScreeningService() {
             trustedByYou = Store.isTrusted(this, number),
             calledBefore = history.calledBefore,
             talkedBefore = history.talkedBefore,
+            pixelFlaggedBefore = Store.isFlagged(this, number),
             repeatWithinMinutes = Store.screenedRecently(this, number, REPEAT_WINDOW_MS),
             emergencyRecently = history.emergencyRecently,
-            deliveryWindow = Store.deliveryActive(this),
+            expectedWindow = Store.deliveryActive(this),
             ftc = ftc,
+            // Granted rather than "connected": if the watcher isn't running yet, a soft-trust call
+            // stays silent instead of ringing unchecked.
+            canCheckPixel = NotificationWatcher.granted(this),
         )
         val decision = Rules.decide(facts, settings)
 
-        // Contacts aren't logged: Activity is about strangers.
-        if (decision.reason != app.unbothered.core.Reason.CONTACT &&
+        val logged = decision.reason != app.unbothered.core.Reason.CONTACT &&
             decision.reason != app.unbothered.core.Reason.SCREENING_OFF
-        ) {
+        // Every call becomes the pending one, so the watcher never mixes up back-to-back calls.
+        Pending.set(
+            Pending.Call(
+                id = now, number = number,
+                ringAfterCheck = logged && decision.ringAfterCheck,
+                upgradeOnName = logged && decision.upgradeOnName,
+            ),
+        )
+        // Contacts aren't logged: Activity is about strangers.
+        if (logged) {
             Store.record(
                 this,
                 CallRecord(
                     id = now,
-                    number = if (presented) raw else "",
+                    number = if (showsNumber) raw else "",
                     action = decision.action,
                     reason = decision.reason,
                     carrierName = carrierName,
@@ -92,8 +105,6 @@ class ScreeningService : CallScreeningService() {
                     ftcDebt = ftc?.debt ?: false,
                 ),
             )
-            // The notification watcher fills in the name Pixel shows and may ring the call.
-            Pending.set(Pending.Call(id = now, number = number, upgradeOnName = decision.upgradeOnName))
         }
 
         return when (decision.action) {
@@ -115,7 +126,7 @@ class ScreeningService : CallScreeningService() {
 
 /** The call currently being screened, shared with [NotificationWatcher] (same process). */
 object Pending {
-    data class Call(val id: Long, val number: Long?, val upgradeOnName: Boolean)
+    data class Call(val id: Long, val number: Long?, val ringAfterCheck: Boolean, val upgradeOnName: Boolean)
 
     @Volatile private var current: Call? = null
 
