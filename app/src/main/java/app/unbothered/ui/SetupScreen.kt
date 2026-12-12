@@ -35,8 +35,8 @@ import app.unbothered.Access
 fun SetupScreen(
     access: Access,
     onScreening: () -> Unit,
-    onPermissions: () -> Unit,
-    onVoicemailAlerts: () -> Unit,
+    onHistory: () -> Unit,
+    onNotifications: () -> Unit,
     onAppInfo: () -> Unit,
     onContinue: () -> Unit,
 ) {
@@ -51,29 +51,27 @@ fun SetupScreen(
             Text("Calls you don't know\ncan wait.", style = T.display, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
             Text(
-                "Unknown numbers go to voicemail. Loan pitches disappear. Real messages still reach you.",
+                "Spam gets declined. Strangers ring silently. Anyone the phone has reason to trust rings as usual.",
                 style = T.body, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp),
             )
             Spacer(Modifier.height(28.dp))
             CardBox {
-                Step("Screen calls", "Make this your call screening app", access.screening, onScreening)
+                Step("Screen calls", "Make this your caller ID and spam app", access.screening, onScreening)
                 RowDivider()
-                Step("Know your people", "Contacts always ring through", access.contacts, onPermissions)
+                Step("Know your people", "Contacts and numbers you've called ring through", access.history, onHistory)
                 RowDivider()
-                Step("Read voicemail alerts", "To spot loan offers in transcripts", access.voicemailAlerts, onVoicemailAlerts)
-                RowDivider()
-                Step("Notify me", "Only for voicemails that matter", access.notifications, onPermissions)
+                Step("Read notifications", "For names Pixel recognizes and delivery alerts", access.notifications, onNotifications)
             }
-            if (!access.voicemailAlerts) {
+            if (!access.notifications) {
                 Text(
-                    "Voicemail alerts greyed out? Open App info, tap ⋮, then Allow restricted settings.",
+                    "Greyed out? Open App info, tap \u22EE, then Allow restricted settings.",
                     style = T.small, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 14.dp, start = 12.dp, end = 12.dp),
                 )
                 Text("Open App info", style = T.link, modifier = Modifier.clickable(onClick = onAppInfo).padding(8.dp))
             }
             Spacer(Modifier.height(18.dp))
-            Progress(4 - access.missing, 4)
+            Progress(3 - access.missing, 3)
             Spacer(Modifier.height(24.dp))
         }
         Box(

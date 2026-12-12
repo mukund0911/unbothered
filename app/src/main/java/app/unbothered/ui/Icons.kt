@@ -38,5 +38,7 @@ object Ic {
     val Chevron = line("M9 6L15 12L9 18")
     val Back = line("M15 6L9 12L15 18", width = 2.2f)
     val Close = line("M7 7L17 17", "M17 7L7 17", width = 2.2f)
+    val Box = line("M4 8L12 4L20 8V16L12 20L4 16Z", "M4 8L12 12L20 8", "M12 12V20")
+    val Refresh = line("M20 12a8 8 0 1 1 -2.3 -5.6", "M20 4V8H16")
     val Plus = line("M12 5V19", "M5 12H19", width = 2.4f)
 }

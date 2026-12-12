@@ -1,10 +1,8 @@
 package app.unbothered
 
-import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -14,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -25,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,17 +32,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.unbothered.core.Phone
 import app.unbothered.ui.ActivityScreen
 import app.unbothered.ui.C
+import app.unbothered.ui.CallScreen
 import app.unbothered.ui.HomeScreen
 import app.unbothered.ui.Ic
-import app.unbothered.ui.PhrasesScreen
 import app.unbothered.ui.SettingsScreen
-import app.unbothered.ui.SettingsState
 import app.unbothered.ui.SetupScreen
 import app.unbothered.ui.UnbotheredTheme
 
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(transparent, transparent),
             navigationBarStyle = SystemBarStyle.light(transparent, transparent),
         )
+        FtcList.schedule(this)
         setContent { UnbotheredTheme { App() } }
     }
 }
@@ -74,19 +76,13 @@ private fun App() {
     }
 
     val access = remember(tick) { Access.check(ctx) }
-    val entries = remember(tick) { Store.entries(ctx) }
+    val calls = remember(tick) { Store.calls(ctx) }
+    val outcomes = remember(tick) { History.outcomes(ctx, calls.take(150)) }
     val week = remember(tick) { Store.week(ctx) }
-    val custom = remember(tick) { Store.customPhrases(ctx) }
-    val disabled = remember(tick) { Store.disabledPhrases(ctx) }
-    val settings = remember(tick) {
-        SettingsState(
-            screening = Store.isEnabled(ctx),
-            reject = Store.rejectMode(ctx),
-            repeat = Store.allowRepeat(ctx),
-            filterVoicemail = Store.filterVoicemail(ctx),
-            activePhrases = custom.toList() + LoanClassifier.builtIn.filter { it !in disabled },
-        )
-    }
+    val settings = remember(tick) { Store.settings(ctx) }
+    val ftc = remember(tick) { FtcList.status(ctx) }
+    val deliveryUntil = remember(tick) { Store.deliveryUntil(ctx) }
+    val deliveryWhy = remember(tick) { Store.deliveryWhy(ctx) }
 
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { tick++ }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
@@ -96,21 +92,14 @@ private fun App() {
         roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
     }
 
-    fun requestPermissions() {
-        val perms = buildList {
-            add(Manifest.permission.READ_CONTACTS)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        permLauncher.launch(perms.toTypedArray())
-    }
-
+    fun requestHistory() = permLauncher.launch(Access.HISTORY_PERMISSIONS)
     fun openListenerSettings() = ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     fun openAppInfo() = ctx.startActivity(
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)),
     )
 
     var showSetup by rememberSaveable { mutableStateOf(false) }
-    var showPhrases by rememberSaveable { mutableStateOf(false) }
+    var openCall by rememberSaveable { mutableLongStateOf(0L) }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
 
     if (showSetup || !Store.onboarded(ctx)) {
@@ -118,8 +107,8 @@ private fun App() {
         SetupScreen(
             access = access,
             onScreening = ::requestScreening,
-            onPermissions = ::requestPermissions,
-            onVoicemailAlerts = ::openListenerSettings,
+            onHistory = ::requestHistory,
+            onNotifications = ::openListenerSettings,
             onAppInfo = ::openAppInfo,
             onContinue = {
                 Store.setOnboarded(ctx, true)
@@ -130,16 +119,19 @@ private fun App() {
         return
     }
 
-    if (showPhrases) {
-        BackHandler { showPhrases = false }
-        PhrasesScreen(
-            custom = custom,
-            builtIn = LoanClassifier.builtIn,
-            disabled = disabled,
-            onAdd = { Store.addPhrase(ctx, it) },
-            onRemove = { Store.removePhrase(ctx, it) },
-            onToggle = { Store.toggleBuiltIn(ctx, it) },
-            onBack = { showPhrases = false },
+    val record = calls.firstOrNull { it.id == openCall }
+    if (openCall != 0L && record != null) {
+        BackHandler { openCall = 0L }
+        val key = Phone.key(record.number)
+        CallScreen(
+            r = record,
+            outcome = outcomes[record.id],
+            trusted = remember(tick) { Store.isTrusted(ctx, key) },
+            blocked = remember(tick) { Store.isBlocked(ctx, key) },
+            onTrust = { key?.let { Store.trust(ctx, it) } },
+            onBlock = { key?.let { Store.block(ctx, it) } },
+            onForget = { key?.let { Store.forget(ctx, it) } },
+            onBack = { openCall = 0L },
         )
         return
     }
@@ -161,20 +153,35 @@ private fun App() {
                 access = access,
                 screeningOn = settings.screening,
                 week = week,
-                recent = entries.take(5),
+                deliveryUntil = deliveryUntil,
+                deliveryWhy = deliveryWhy,
+                recent = calls.take(5),
+                outcomes = outcomes,
                 onFinishSetup = { showSetup = true },
+                onEndDelivery = { Store.closeDeliveryWindow(ctx) },
+                onOpen = { openCall = it.id },
                 onSeeAll = { tab = Tab.Activity },
             )
-            Tab.Activity -> ActivityScreen(padding, entries, onClear = { Store.clearLog(ctx) })
+            Tab.Activity -> ActivityScreen(
+                padding = padding,
+                calls = calls,
+                outcomes = outcomes,
+                onOpen = { openCall = it.id },
+                onClear = { Store.clearCalls(ctx) },
+            )
             Tab.Settings -> SettingsScreen(
                 padding = padding,
                 s = settings,
                 access = access,
-                onScreening = { Store.setEnabled(ctx, it) },
-                onReject = { Store.setRejectMode(ctx, it) },
-                onRepeat = { Store.setAllowRepeat(ctx, it) },
-                onFilterVoicemail = { Store.setFilterVoicemail(ctx, it) },
-                onPhrases = { showPhrases = true },
+                ftc = ftc,
+                onScreening = { Store.setScreening(ctx, it) },
+                onUnknown = { Store.setUnknown(ctx, it) },
+                onPrivateDecline = { Store.setPrivateDecline(ctx, it) },
+                onRepeat = { Store.setRepeat(ctx, it) },
+                onDelivery = { Store.setDeliveryDays(ctx, it) },
+                onNames = { Store.setRecognizedNames(ctx, it) },
+                onFtc = { Store.setUseFtc(ctx, it) },
+                onFtcUpdate = { FtcList.updateNow(ctx) },
                 onSetup = { showSetup = true },
             )
         }
@@ -182,9 +189,7 @@ private fun App() {
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.NavItem(
-    me: Tab, current: Tab, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onSelect: (Tab) -> Unit,
-) {
+private fun RowScope.NavItem(me: Tab, current: Tab, label: String, icon: ImageVector, onSelect: (Tab) -> Unit) {
     NavigationBarItem(
         selected = me == current,
         onClick = { onSelect(me) },

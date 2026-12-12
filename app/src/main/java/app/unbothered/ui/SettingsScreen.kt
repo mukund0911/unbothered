@@ -2,10 +2,8 @@ package app.unbothered.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,26 +21,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.unbothered.Access
+import app.unbothered.FtcList
+import app.unbothered.core.Settings
+import app.unbothered.core.UnknownMode
+import java.text.NumberFormat
 
-data class SettingsState(
-    val screening: Boolean,
-    val reject: Boolean,
-    val repeat: Boolean,
-    val filterVoicemail: Boolean,
-    val activePhrases: List<String>,
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     padding: PaddingValues,
-    s: SettingsState,
+    s: Settings,
     access: Access,
+    ftc: FtcList.Status,
     onScreening: (Boolean) -> Unit,
-    onReject: (Boolean) -> Unit,
+    onUnknown: (UnknownMode) -> Unit,
+    onPrivateDecline: (Boolean) -> Unit,
     onRepeat: (Boolean) -> Unit,
-    onFilterVoicemail: (Boolean) -> Unit,
-    onPhrases: () -> Unit,
+    onDelivery: (Boolean) -> Unit,
+    onNames: (Boolean) -> Unit,
+    onFtc: (Boolean) -> Unit,
+    onFtcUpdate: () -> Unit,
     onSetup: () -> Unit,
 ) {
     Column(
@@ -53,46 +49,60 @@ fun SettingsScreen(
         Text("Settings", style = T.display, modifier = Modifier.padding(bottom = 18.dp))
 
         CardBox {
-            SettingRow("Screening", "Unknown numbers never ring") { Toggle(s.screening, onScreening) }
+            SettingRow("Screening", "People you know always ring") { Toggle(s.screening, onScreening) }
         }
 
-        GroupLabel("Unknown callers")
+        GroupLabel("Callers nothing is known about")
         CardBox {
             SettingRow(
-                "What happens",
-                "Rejected calls usually go to voicemail. Pick Ring silently if your carrier plays a busy tone.",
+                "Unknown numbers",
+                "Silent shows the call on screen with no sound, so nothing is lost and nothing goes to voicemail.",
                 below = {
                     Segmented(
-                        left = "Send to voicemail", right = "Ring silently",
-                        leftSelected = s.reject, onSelect = onReject,
+                        listOf("Silent" to UnknownMode.SILENT, "Decline" to UnknownMode.DECLINE, "Ring" to UnknownMode.RING),
+                        s.unknown, onUnknown,
                     )
                 },
             )
             RowDivider()
-            SettingRow("Let repeat callers through", "A second call within 5 minutes rings") { Toggle(s.repeat, onRepeat) }
+            SettingRow(
+                "Private numbers",
+                "Doctors' offices and hospitals often hide their number.",
+                below = { Segmented(listOf("Silent" to false, "Decline" to true), s.privateDecline, onPrivateDecline) },
+            )
         }
 
-        GroupLabel("Voicemail filter")
+        GroupLabel("Automatic")
+        CardBox {
+            SettingRow("Ring for recognized names", "If the carrier or Pixel shows a real name, like a business, the call rings") {
+                Toggle(s.recognizedNamesRing, onNames)
+            }
+            RowDivider()
+            SettingRow("Delivery days", "After an \"Out for delivery\" or \"Driver on the way\" alert, unknown calls ring") {
+                Toggle(s.deliveryDays, onDelivery)
+            }
+            RowDivider()
+            SettingRow("Second call rings", "If an unknown number calls again within 5 minutes") { Toggle(s.repeatRings, onRepeat) }
+        }
+
+        GroupLabel("Spam list")
         CardBox {
             SettingRow(
-                "Hide loan offers",
-                "Matched on the voicemail transcript",
-                below = {
-                    FlowRow(
-                        Modifier.padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val first = s.activePhrases.take(3)
-                        first.forEach { Chip(it) }
-                        val more = s.activePhrases.size - first.size
-                        if (more > 0) Chip("+$more")
-                    }
-                },
-            ) { Toggle(s.filterVoicemail, onFilterVoicemail) }
+                "FTC complaints",
+                "Declines numbers reported for debt or loan calls, or reported more than once, in the last 30 days",
+            ) { Toggle(s.useFtc, onFtc) }
             RowDivider()
-            SettingRow("Filter phrases", "Add your own, or switch built-in ones off", onClick = onPhrases) {
-                Icon(Ic.Chevron, contentDescription = null, tint = C.Faint, modifier = Modifier.size(20.dp))
+            SettingRow(
+                "List status",
+                when {
+                    ftc.updated == 0L && ftc.error.isBlank() -> "Downloading for the first time…"
+                    ftc.updated == 0L -> "Couldn't download yet: ${ftc.error}"
+                    else -> "${NumberFormat.getIntegerInstance().format(ftc.numbers)} numbers · updated ${timeLabel(ftc.updated)}" +
+                        if (ftc.error.isNotBlank()) " · some days failed (${ftc.error})" else ""
+                },
+                onClick = onFtcUpdate,
+            ) {
+                Icon(Ic.Refresh, contentDescription = "Update now", tint = C.SkyDeep, modifier = Modifier.size(20.dp))
             }
         }
 
@@ -108,27 +118,28 @@ fun SettingsScreen(
         }
 
         Text(
-            "Everything runs on this phone. Nothing is recorded or sent anywhere.",
+            "Decisions happen on this phone. The only download is the FTC's public complaint list, once a day. " +
+                "For Google's own spam list, set the Phone app's Call Screen protection level to Basic.",
             style = T.small, modifier = Modifier.padding(top = 18.dp, start = 6.dp, end = 6.dp),
         )
     }
 }
 
 @Composable
-private fun Segmented(left: String, right: String, leftSelected: Boolean, onSelect: (Boolean) -> Unit) {
+private fun <T> Segmented(options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
     Row(
         Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Surface).padding(3.dp),
     ) {
-        for ((label, isLeft) in listOf(left to true, right to false)) {
-            val on = leftSelected == isLeft
+        for ((label, value) in options) {
+            val on = value == selected
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
                     .background(if (on) Color.White else Color.Transparent)
-                    .clickable { onSelect(isLeft) }
+                    .clickable { onSelect(value) }
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = T.rowTitle.copy(fontSize = T.small.fontSize, color = if (on) C.Ink else C.Muted))
+                Text(label, style = app.unbothered.ui.T.rowTitle.copy(fontSize = app.unbothered.ui.T.small.fontSize, color = if (on) C.Ink else C.Muted))
             }
         }
     }

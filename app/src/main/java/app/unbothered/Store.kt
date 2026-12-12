@@ -2,128 +2,183 @@ package app.unbothered
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.unbothered.core.Action
+import app.unbothered.core.Reason
+import app.unbothered.core.Settings
+import app.unbothered.core.UnknownMode
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One line in the activity log. */
-data class LogEntry(
-    val time: Long,
-    val kind: String,     // "CALL" or "VOICEMAIL"
-    val who: String,      // phone number or notification title
-    val text: String,     // transcript text, if any
-    val verdict: String,  // REJECTED, SILENCED, ALLOWED (repeat caller), FILTERED, DELIVERED
+/** One screened call, with everything we knew about it (shown on the call's detail screen). */
+data class CallRecord(
+    val id: Long,                  // time the call arrived, ms
+    val number: String,            // as presented, or "" for private
+    val action: Action,
+    val reason: Reason,
+    val carrierName: String = "",  // name the carrier sent with the call
+    val pixelName: String = "",    // name Pixel showed on its incoming-call notification
+    val pixelRaw: String = "",     // that notification's title and text, for diagnostics
+    val verification: String = "", // caller ID check result
+    val ftcReports: Int = 0,
+    val ftcDebt: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("t", time).put("k", kind).put("w", who).put("x", text).put("v", verdict)
+        .put("id", id).put("n", number).put("a", action.name).put("r", reason.name)
+        .put("cn", carrierName).put("pn", pixelName).put("px", pixelRaw).put("v", verification)
+        .put("fr", ftcReports).put("fd", ftcDebt)
 
     companion object {
-        const val CALL = "CALL"
-        const val VOICEMAIL = "VOICEMAIL"
-
-        fun fromJson(o: JSONObject) =
-            LogEntry(o.optLong("t"), o.optString("k"), o.optString("w"), o.optString("x"), o.optString("v"))
+        fun fromJson(o: JSONObject) = CallRecord(
+            id = o.optLong("id"),
+            number = o.optString("n"),
+            action = runCatching { Action.valueOf(o.optString("a")) }.getOrDefault(Action.SILENT),
+            reason = runCatching { Reason.valueOf(o.optString("r")) }.getOrDefault(Reason.UNKNOWN),
+            carrierName = o.optString("cn"),
+            pixelName = o.optString("pn"),
+            pixelRaw = o.optString("px"),
+            verification = o.optString("v"),
+            ftcReports = o.optInt("fr"),
+            ftcDebt = o.optBoolean("fd"),
+        )
     }
 }
 
-/** This week's counts for the Home screen. */
-data class Week(val sentToVoicemail: Int, val loanOffersHidden: Int, val realVoicemails: Int)
+data class Week(val silenced: Int, val declined: Int, val rang: Int)
 
-/** Settings and the activity log, kept in SharedPreferences. */
+/** Settings, learned lists and the call log, kept in SharedPreferences. */
 object Store {
     private const val PREFS = "unbothered"
-    private const val KEY_LOG = "log"
-    private const val KEY_ENABLED = "enabled"
-    private const val KEY_REJECT = "reject_mode"
+    private const val KEY_LOG = "calls_v2"
+    private const val KEY_SCREENING = "enabled"
+    private const val KEY_UNKNOWN = "unknown_mode"
+    private const val KEY_PRIVATE_DECLINE = "private_decline"
     private const val KEY_REPEAT = "allow_repeat"
-    private const val KEY_FILTER_VM = "filter_voicemail"
-    private const val KEY_ONBOARDED = "onboarded"
-    private const val KEY_CUSTOM = "custom_phrases"
-    private const val KEY_DISABLED = "disabled_phrases"
-    private const val MAX_LOG = 300
+    private const val KEY_DELIVERY = "delivery_days"
+    private const val KEY_NAMES = "recognized_names"
+    private const val KEY_FTC = "use_ftc"
+    private const val KEY_ONBOARDED = "onboarded_v2"
+    private const val KEY_TRUSTED = "trusted"
+    private const val KEY_BLOCKED = "blocked"
+    private const val KEY_DELIVERY_UNTIL = "delivery_until"
+    private const val KEY_DELIVERY_WHY = "delivery_why"
+    private const val MAX_LOG = 400
     private const val WEEK_MS = 7 * 24 * 60 * 60 * 1000L
 
-    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun prefs(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isEnabled(c: Context) = prefs(c).getBoolean(KEY_ENABLED, true)
-    fun setEnabled(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_ENABLED, v).apply()
+    // ---- settings ----
 
-    /** true = reject the call (carrier usually sends it to voicemail); false = let it ring silently. */
-    fun rejectMode(c: Context) = prefs(c).getBoolean(KEY_REJECT, true)
-    fun setRejectMode(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_REJECT, v).apply()
+    fun settings(c: Context): Settings {
+        val p = prefs(c)
+        return Settings(
+            screening = p.getBoolean(KEY_SCREENING, true),
+            unknown = runCatching { UnknownMode.valueOf(p.getString(KEY_UNKNOWN, null) ?: "SILENT") }
+                .getOrDefault(UnknownMode.SILENT),
+            privateDecline = p.getBoolean(KEY_PRIVATE_DECLINE, false),
+            repeatRings = p.getBoolean(KEY_REPEAT, true),
+            deliveryDays = p.getBoolean(KEY_DELIVERY, true),
+            recognizedNamesRing = p.getBoolean(KEY_NAMES, true),
+            useFtc = p.getBoolean(KEY_FTC, true),
+        )
+    }
 
-    /** A second call from the same unknown number within a few minutes rings through. */
-    fun allowRepeat(c: Context) = prefs(c).getBoolean(KEY_REPEAT, true)
-    fun setAllowRepeat(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_REPEAT, v).apply()
-
-    /** Hide voicemails that read like loan offers. */
-    fun filterVoicemail(c: Context) = prefs(c).getBoolean(KEY_FILTER_VM, true)
-    fun setFilterVoicemail(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_FILTER_VM, v).apply()
+    fun setScreening(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_SCREENING, v).apply()
+    fun setUnknown(c: Context, v: UnknownMode) = prefs(c).edit().putString(KEY_UNKNOWN, v.name).apply()
+    fun setPrivateDecline(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_PRIVATE_DECLINE, v).apply()
+    fun setRepeat(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_REPEAT, v).apply()
+    fun setDeliveryDays(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_DELIVERY, v).apply()
+    fun setRecognizedNames(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_NAMES, v).apply()
+    fun setUseFtc(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_FTC, v).apply()
 
     fun onboarded(c: Context) = prefs(c).getBoolean(KEY_ONBOARDED, false)
     fun setOnboarded(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_ONBOARDED, v).apply()
 
-    // ---- filter phrases ----
+    // ---- your overrides (optional; the app learns most things on its own) ----
 
-    fun customPhrases(c: Context): Set<String> = prefs(c).getStringSet(KEY_CUSTOM, emptySet())!!.toSortedSet()
+    private fun numbers(c: Context, key: String): Set<String> = prefs(c).getStringSet(key, emptySet())!!.toSet()
 
-    fun addPhrase(c: Context, phrase: String) {
-        val p = phrase.trim().lowercase().replace(Regex("\\s+"), " ")
-        if (p.isEmpty()) return
-        prefs(c).edit().putStringSet(KEY_CUSTOM, HashSet(customPhrases(c) + p)).apply()
+    fun isTrusted(c: Context, number: Long?) = number != null && number.toString() in numbers(c, KEY_TRUSTED)
+    fun isBlocked(c: Context, number: Long?) = number != null && number.toString() in numbers(c, KEY_BLOCKED)
+
+    fun trust(c: Context, number: Long) = prefs(c).edit()
+        .putStringSet(KEY_TRUSTED, HashSet(numbers(c, KEY_TRUSTED) + number.toString()))
+        .putStringSet(KEY_BLOCKED, HashSet(numbers(c, KEY_BLOCKED) - number.toString()))
+        .apply()
+
+    fun block(c: Context, number: Long) = prefs(c).edit()
+        .putStringSet(KEY_BLOCKED, HashSet(numbers(c, KEY_BLOCKED) + number.toString()))
+        .putStringSet(KEY_TRUSTED, HashSet(numbers(c, KEY_TRUSTED) - number.toString()))
+        .apply()
+
+    fun forget(c: Context, number: Long) = prefs(c).edit()
+        .putStringSet(KEY_BLOCKED, HashSet(numbers(c, KEY_BLOCKED) - number.toString()))
+        .putStringSet(KEY_TRUSTED, HashSet(numbers(c, KEY_TRUSTED) - number.toString()))
+        .apply()
+
+    // ---- delivery day ----
+
+    fun deliveryUntil(c: Context): Long = prefs(c).getLong(KEY_DELIVERY_UNTIL, 0L)
+    fun deliveryWhy(c: Context): String = prefs(c).getString(KEY_DELIVERY_WHY, "") ?: ""
+    fun deliveryActive(c: Context) = deliveryUntil(c) > System.currentTimeMillis()
+
+    fun openDeliveryWindow(c: Context, until: Long, why: String) {
+        if (until <= deliveryUntil(c)) return
+        prefs(c).edit().putLong(KEY_DELIVERY_UNTIL, until).putString(KEY_DELIVERY_WHY, why).apply()
     }
 
-    fun removePhrase(c: Context, phrase: String) =
-        prefs(c).edit().putStringSet(KEY_CUSTOM, HashSet(customPhrases(c) - phrase)).apply()
+    fun closeDeliveryWindow(c: Context) = prefs(c).edit().remove(KEY_DELIVERY_UNTIL).remove(KEY_DELIVERY_WHY).apply()
 
-    fun disabledPhrases(c: Context): Set<String> = prefs(c).getStringSet(KEY_DISABLED, emptySet())!!.toSet()
-
-    fun toggleBuiltIn(c: Context, phrase: String) {
-        val now = disabledPhrases(c)
-        val next = if (phrase in now) now - phrase else now + phrase
-        prefs(c).edit().putStringSet(KEY_DISABLED, HashSet(next)).apply()
-    }
-
-    // ---- log ----
+    // ---- call log ----
 
     @Synchronized
-    fun log(c: Context, entry: LogEntry) {
+    fun record(c: Context, r: CallRecord) {
         val old = JSONArray(prefs(c).getString(KEY_LOG, "[]"))
-        val out = JSONArray().put(entry.toJson())
+        val out = JSONArray().put(r.toJson())
         for (i in 0 until minOf(old.length(), MAX_LOG - 1)) out.put(old.get(i))
         prefs(c).edit().putString(KEY_LOG, out.toString()).apply()
     }
 
     @Synchronized
-    fun entries(c: Context): List<LogEntry> {
+    fun update(c: Context, id: Long, change: (CallRecord) -> CallRecord) {
         val arr = JSONArray(prefs(c).getString(KEY_LOG, "[]"))
-        return (0 until arr.length()).map { LogEntry.fromJson(arr.getJSONObject(it)) }
-    }
-
-    @Synchronized
-    fun clearLog(c: Context) = prefs(c).edit().remove(KEY_LOG).apply()
-
-    fun week(c: Context): Week {
-        val since = System.currentTimeMillis() - WEEK_MS
-        val recent = entries(c).filter { it.time >= since }
-        return Week(
-            sentToVoicemail = recent.count { it.kind == LogEntry.CALL && (it.verdict == "REJECTED" || it.verdict == "SILENCED") },
-            loanOffersHidden = recent.count { it.kind == LogEntry.VOICEMAIL && it.verdict == "FILTERED" },
-            realVoicemails = recent.count { it.kind == LogEntry.VOICEMAIL && it.verdict == "DELIVERED" },
-        )
-    }
-
-    /** True if this number was sent away within [withinMs] (used for the repeat-caller rule). */
-    fun recentlyRejected(c: Context, number: String, withinMs: Long): Boolean {
-        val key = digits(number)
-        if (key.isEmpty()) return false
-        val cutoff = System.currentTimeMillis() - withinMs
-        return entries(c).any {
-            it.kind == LogEntry.CALL && (it.verdict == "REJECTED" || it.verdict == "SILENCED") &&
-                it.time >= cutoff && digits(it.who) == key
+        for (i in 0 until arr.length()) {
+            val r = CallRecord.fromJson(arr.getJSONObject(i))
+            if (r.id == id) {
+                arr.put(i, change(r).toJson())
+                prefs(c).edit().putString(KEY_LOG, arr.toString()).apply()
+                return
+            }
         }
     }
 
-    private fun digits(s: String): String = s.filter { it.isDigit() }.takeLast(10)
+    @Synchronized
+    fun calls(c: Context): List<CallRecord> {
+        val arr = JSONArray(prefs(c).getString(KEY_LOG, "[]"))
+        return (0 until arr.length()).map { CallRecord.fromJson(arr.getJSONObject(it)) }
+    }
+
+    @Synchronized
+    fun clearCalls(c: Context) = prefs(c).edit().remove(KEY_LOG).apply()
+
+    fun week(c: Context): Week {
+        val since = System.currentTimeMillis() - WEEK_MS
+        val recent = calls(c).filter { it.id >= since }
+        return Week(
+            silenced = recent.count { it.action == Action.SILENT },
+            declined = recent.count { it.action == Action.DECLINE },
+            rang = recent.count { it.action == Action.RING },
+        )
+    }
+
+    /** Was this number screened (silenced or declined) in the last [withinMs]? */
+    fun screenedRecently(c: Context, number: Long?, withinMs: Long): Boolean {
+        if (number == null) return false
+        val cutoff = System.currentTimeMillis() - withinMs
+        return calls(c).any {
+            it.id >= cutoff && it.action != Action.RING && app.unbothered.core.Phone.key(it.number) == number
+        }
+    }
 
     // ---- change notifications for the UI ----
 

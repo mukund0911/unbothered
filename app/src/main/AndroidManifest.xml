@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:allowBackup="false"
@@ -20,7 +22,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Screens every incoming call: unknown numbers go to voicemail. -->
+        <!-- Screens every incoming call before it rings. -->
         <service
             android:name=".ScreeningService"
             android:exported="true"
@@ -30,9 +32,9 @@
             </intent-filter>
         </service>
 
-        <!-- Reads the dialer's voicemail notification (with transcript) and hides loan offers. -->
+        <!-- Reads Pixel's caller names and delivery alerts. Never changes or hides notifications. -->
         <service
-            android:name=".VoicemailListenerService"
+            android:name=".NotificationWatcher"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

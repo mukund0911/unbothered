@@ -18,20 +18,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.unbothered.LogEntry
+import app.unbothered.CallRecord
+import app.unbothered.History
+import app.unbothered.core.Action
 
-private enum class Filter(val label: String, val test: (LogEntry) -> Boolean) {
-    All("All", { true }),
-    Hidden("Hidden", { it.kind == LogEntry.VOICEMAIL && it.verdict == "FILTERED" }),
-    Delivered("Delivered", { it.kind == LogEntry.VOICEMAIL && it.verdict == "DELIVERED" }),
-    Calls("Calls", { it.kind == LogEntry.CALL }),
+private enum class Filter(val label: String) { All("All"), Rang("Rang"), Silent("Silent"), Declined("Declined") }
+
+private fun Filter.test(r: CallRecord) = when (this) {
+    Filter.All -> true
+    Filter.Rang -> r.action == Action.RING
+    Filter.Silent -> r.action == Action.SILENT
+    Filter.Declined -> r.action == Action.DECLINE
 }
 
 @Composable
-fun ActivityScreen(padding: PaddingValues, entries: List<LogEntry>, onClear: () -> Unit) {
+fun ActivityScreen(
+    padding: PaddingValues,
+    calls: List<CallRecord>,
+    outcomes: Map<Long, History.Result>,
+    onOpen: (CallRecord) -> Unit,
+    onClear: () -> Unit,
+) {
     var filter by rememberSaveable { mutableStateOf(Filter.All) }
-    val shown = entries.filter(filter.test)
-    val days = shown.groupBy { dayLabel(it.time) }
+    val shown = calls.filter { filter.test(it) }
+    val days = shown.groupBy { dayLabel(it.id) }
 
     LazyColumn(
         contentPadding = PaddingValues(
@@ -43,7 +53,7 @@ fun ActivityScreen(padding: PaddingValues, entries: List<LogEntry>, onClear: () 
         item {
             Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Activity", style = T.display, modifier = Modifier.weight(1f))
-                if (entries.isNotEmpty()) {
+                if (calls.isNotEmpty()) {
                     Text("Clear", style = T.link, modifier = Modifier.clickable(onClick = onClear).padding(8.dp))
                 }
             }
@@ -59,7 +69,7 @@ fun ActivityScreen(padding: PaddingValues, entries: List<LogEntry>, onClear: () 
         if (shown.isEmpty()) {
             item {
                 Text(
-                    if (entries.isEmpty()) "Nothing yet. Every unknown call and the voicemail it leaves will be listed here."
+                    if (calls.isEmpty()) "Nothing yet. Every call from a number you haven't saved will be listed here. Tap one to see why it was handled that way."
                     else "Nothing in this view.",
                     style = T.small, modifier = Modifier.padding(top = 24.dp, start = 6.dp),
                 )
@@ -69,9 +79,9 @@ fun ActivityScreen(padding: PaddingValues, entries: List<LogEntry>, onClear: () 
             item(key = day) {
                 GroupLabel(day)
                 CardBox {
-                    list.forEachIndexed { i, e ->
+                    list.forEachIndexed { i, r ->
                         if (i > 0) RowDivider()
-                        EntryRow(e)
+                        CallRow(r, outcomes[r.id]) { onOpen(r) }
                     }
                 }
             }

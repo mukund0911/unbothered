@@ -26,8 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.unbothered.Access
-import app.unbothered.LogEntry
+import app.unbothered.CallRecord
+import app.unbothered.History
 import app.unbothered.Week
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun HomeScreen(
@@ -35,8 +38,13 @@ fun HomeScreen(
     access: Access,
     screeningOn: Boolean,
     week: Week,
-    recent: List<LogEntry>,
+    deliveryUntil: Long,
+    deliveryWhy: String,
+    recent: List<CallRecord>,
+    outcomes: Map<Long, History.Result>,
     onFinishSetup: () -> Unit,
+    onEndDelivery: () -> Unit,
+    onOpen: (CallRecord) -> Unit,
     onSeeAll: () -> Unit,
 ) {
     LazyColumn(
@@ -53,39 +61,36 @@ fun HomeScreen(
                 Text("Unbothered", style = T.brand)
             }
         }
-        if (!access.all) {
-            item { SetupBanner(access.missing, onFinishSetup) }
-        }
-        item { Hero(week.sentToVoicemail, screeningOn && access.screening) }
+        if (!access.all) item { SetupBanner(access.missing, onFinishSetup) }
+        if (deliveryUntil > System.currentTimeMillis()) item { DeliveryCard(deliveryUntil, deliveryWhy, onEndDelivery) }
+        item { Hero(week.silenced + week.declined, screeningOn && access.screening) }
         item {
             Row(
                 Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Stat(week.sentToVoicemail, "Sent to\nvoicemail", Modifier.weight(1f))
-                Stat(week.loanOffersHidden, "Loan offers\nhidden", Modifier.weight(1f))
-                Stat(week.realVoicemails, "Real\nvoicemails", Modifier.weight(1f))
+                Stat(week.silenced, "Rang\nsilently", Modifier.weight(1f))
+                Stat(week.declined, "Declined", Modifier.weight(1f))
+                Stat(week.rang, "Let\nthrough", Modifier.weight(1f))
             }
         }
         item {
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
                 Text("Recent", style = T.section, modifier = Modifier.weight(1f))
-                if (recent.isNotEmpty()) {
-                    Text("See all", style = T.link, modifier = Modifier.clickable(onClick = onSeeAll))
-                }
+                if (recent.isNotEmpty()) Text("See all", style = T.link, modifier = Modifier.clickable(onClick = onSeeAll))
             }
         }
         item {
             CardBox {
                 if (recent.isEmpty()) {
                     Text(
-                        "Quiet so far. Calls from unknown numbers and the voicemails they leave will show up here.",
+                        "Quiet so far. Calls from numbers you haven't saved will show up here, with the reason for each decision.",
                         style = T.small, modifier = Modifier.padding(vertical = 18.dp),
                     )
                 } else {
-                    recent.forEachIndexed { i, e ->
+                    recent.forEachIndexed { i, r ->
                         if (i > 0) RowDivider()
-                        EntryRow(e)
+                        CallRow(r, outcomes[r.id]) { onOpen(r) }
                     }
                 }
             }
@@ -94,14 +99,14 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Hero(sent: Int, on: Boolean) {
-    val title = when (sent) {
+private fun Hero(kept: Int, on: Boolean) {
+    val title = when (kept) {
         0 -> "Nothing has\nbothered you"
         1 -> "1 call kept\nout of earshot"
-        else -> "$sent calls kept\nout of earshot"
+        else -> "$kept calls kept\nout of earshot"
     }
-    val sub = if (sent == 0) "Unknown callers will go straight to voicemail."
-    else "Unknown numbers went to voicemail. You heard none of them."
+    val sub = if (kept == 0) "Calls from strangers ring silently or get declined. People you know ring as usual."
+    else "Silenced or declined this week. People you know rang as usual."
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(C.Sky)) {
         ShadesGlyph(
             Modifier.align(Alignment.TopEnd).offset(x = 14.dp, y = 16.dp).width(96.dp).height(48.dp),
@@ -110,7 +115,7 @@ private fun Hero(sent: Int, on: Boolean) {
         Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 20.dp)) {
             Text("THIS WEEK", style = T.overline.copy(color = C.Ink.copy(alpha = 0.6f)))
             Text(title, style = T.heroTitle, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
-            Text(sub, style = T.body.copy(color = C.Ink.copy(alpha = 0.72f)), modifier = Modifier.padding(end = 60.dp))
+            Text(sub, style = T.body.copy(color = C.Ink.copy(alpha = 0.72f)), modifier = Modifier.padding(end = 40.dp))
             Row(
                 Modifier.padding(top = 16.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.45f))
                     .padding(start = 9.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
@@ -121,6 +126,27 @@ private fun Hero(sent: Int, on: Boolean) {
                 Text(if (on) "Screening on" else "Screening off", style = T.rowTitle.copy(fontSize = T.small.fontSize))
             }
         }
+    }
+}
+
+@Composable
+private fun DeliveryCard(until: Long, why: String, onEnd: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(20.dp)).background(C.Card)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(Ic.Box, C.GreenSoft, C.Green)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Delivery day · unknown calls ring", style = T.rowTitle)
+            Text(
+                "Until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(until))}" +
+                    if (why.isNotBlank()) " · $why" else "",
+                style = T.small, maxLines = 2,
+            )
+        }
+        Text("End", style = T.link, modifier = Modifier.clickable(onClick = onEnd).padding(8.dp))
     }
 }
 
