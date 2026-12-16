@@ -40,6 +40,14 @@ data class Settings(
     val expectedCalls: Boolean = true,
     val recognizedNamesRing: Boolean = true,
     val useFtc: Boolean = true,
+    /** When Pixel's incoming-call screen labels a screened call as spam, hang it up. */
+    val hangUpSpam: Boolean = true,
+)
+
+/** Reasons that mean you know this caller: Pixel's spam label never overrides these. */
+val HARD_TRUST = setOf(
+    Reason.EMERGENCY_WINDOW, Reason.CONTACT, Reason.TRUSTED_BY_YOU, Reason.CALLED_BEFORE, Reason.TALKED_BEFORE,
+    Reason.SCREENING_OFF,
 )
 
 /** Everything known about a call at the moment it arrives. */

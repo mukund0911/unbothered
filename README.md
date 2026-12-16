@@ -38,7 +38,12 @@ hasn't labeled it as spam, so spam can't ride in on an Uber trip or a redial.
 | The carrier sent a real name (a business or person) | Soft: rings unless Pixel flags it |
 | Anything else | Silent; rings if Pixel shows a real name, stays silent if Pixel shows a spam label |
 
-Whenever Pixel shows a spam label on a screened call, that number is declined from then on.
+Whenever Pixel shows a spam label ("Scam Likely", "Potential Spam") on a screened call, Unbothered
+hangs it up (never while you're on another call, and never for numbers you know) and declines that
+number from then on. Hanging up needs the "Phone" permission, asked for in setup.
+
+Each call's detail screen has a **Timeline**: when Unbothered decided and how long it took, every
+change on Pixel's call screen with the phone's audio state, ringing, hang-ups, and how the call ended.
 
 Rides and deliveries: "Out for delivery" or "arriving today" opens a window until midnight;
 "Your driver is on the way", "Your Dasher is nearby" and similar open one for an hour. A

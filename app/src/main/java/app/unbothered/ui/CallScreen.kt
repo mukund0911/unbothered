@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,6 +91,19 @@ fun CallScreen(
             )
         }
 
+        if (r.events.isNotEmpty()) {
+            GroupLabel("Timeline")
+            CardBox {
+                r.events.forEachIndexed { i, ev ->
+                    if (i > 0) RowDivider()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(seconds(ev.at), style = T.caption, modifier = Modifier.width(52.dp))
+                        Text(ev.text, style = T.small.copy(color = C.Ink), modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
         if (hasNumber) {
             GroupLabel("Next time")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -105,6 +119,8 @@ fun CallScreen(
         Spacer(Modifier.height(28.dp))
     }
 }
+
+private fun seconds(ms: Long): String = if (ms < 0) "0.0s" else "%.1fs".format(ms / 1000.0)
 
 private fun verificationText(v: String) = when (v) {
     "PASSED" -> "Passed"

@@ -182,6 +182,7 @@ private fun App() {
                 onNames = { Store.setRecognizedNames(ctx, it) },
                 onFtc = { Store.setUseFtc(ctx, it) },
                 onFtcUpdate = { FtcList.updateNow(ctx) },
+                onHangUp = { Store.setHangUpSpam(ctx, it) },
                 onSetup = { showSetup = true },
             )
         }

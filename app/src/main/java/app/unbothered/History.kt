@@ -66,23 +66,29 @@ object History {
     }
 
     /** What finally happened to a screened call, from the phone's call history. */
-    enum class Outcome { ANSWERED, MISSED, DECLINED, VOICEMAIL, UNKNOWN }
+    enum class Outcome { ANSWERED, MISSED, YOU_DECLINED, BLOCKED, VOICEMAIL, UNKNOWN }
 
-    data class Result(val outcome: Outcome, val seconds: Int)
+    /** @param blockedBy for BLOCKED: the app that blocked it, if Android says. */
+    data class Result(val outcome: Outcome, val seconds: Int, val blockedBy: String? = null)
 
     /** Matches each screened call to its call-history row (same number, within two minutes). */
     fun outcomes(c: Context, records: List<CallRecord>): Map<Long, Result> {
         if (records.isEmpty() || !can(c, Manifest.permission.READ_CALL_LOG)) return emptyMap()
         val oldest = records.minOf { it.id } - 120_000
-        data class Row(val key: Long?, val date: Long, val type: Int, val dur: Int)
+        data class Row(val key: Long?, val date: Long, val type: Int, val dur: Int, val by: String?)
         val rows = ArrayList<Row>()
         try {
             c.contentResolver.query(
                 CallLog.Calls.CONTENT_URI,
-                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.TYPE, CallLog.Calls.DURATION),
+                arrayOf(
+                    CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.TYPE, CallLog.Calls.DURATION,
+                    CallLog.Calls.CALL_SCREENING_APP_NAME,
+                ),
                 "${CallLog.Calls.DATE} > ?", arrayOf(oldest.toString()), null,
             )?.use { cur ->
-                while (cur.moveToNext()) rows += Row(Phone.key(cur.getString(0)), cur.getLong(1), cur.getInt(2), cur.getInt(3))
+                while (cur.moveToNext()) {
+                    rows += Row(Phone.key(cur.getString(0)), cur.getLong(1), cur.getInt(2), cur.getInt(3), cur.getString(4))
+                }
             }
         } catch (e: Exception) {
             return emptyMap()
@@ -95,11 +101,12 @@ object History {
             val outcome = when (row.type) {
                 CallLog.Calls.INCOMING_TYPE -> Outcome.ANSWERED
                 CallLog.Calls.MISSED_TYPE -> Outcome.MISSED
-                CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> Outcome.DECLINED
+                CallLog.Calls.REJECTED_TYPE -> Outcome.YOU_DECLINED
+                CallLog.Calls.BLOCKED_TYPE -> Outcome.BLOCKED
                 CallLog.Calls.VOICEMAIL_TYPE -> Outcome.VOICEMAIL
                 else -> Outcome.UNKNOWN
             }
-            out[r.id] = Result(outcome, row.dur)
+            out[r.id] = Result(outcome, row.dur, row.by?.takeIf { it.isNotBlank() })
         }
         return out
     }

@@ -40,6 +40,7 @@ fun SettingsScreen(
     onNames: (Boolean) -> Unit,
     onFtc: (Boolean) -> Unit,
     onFtcUpdate: () -> Unit,
+    onHangUp: (Boolean) -> Unit,
     onSetup: () -> Unit,
 ) {
     Column(
@@ -91,6 +92,11 @@ fun SettingsScreen(
                 "FTC complaints",
                 "Declines numbers reported for debt or loan calls, or reported more than once, in the last 30 days",
             ) { Toggle(s.useFtc, onFtc) }
+            RowDivider()
+            SettingRow(
+                "Hang up when Pixel says spam",
+                "If Pixel's call screen shows \"Scam likely\" or \"Potential spam\", end the call. Never during another call",
+            ) { Toggle(s.hangUpSpam, onHangUp) }
             RowDivider()
             SettingRow(
                 "List status",

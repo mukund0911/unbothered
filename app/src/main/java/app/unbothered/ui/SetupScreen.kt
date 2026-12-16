@@ -58,7 +58,7 @@ fun SetupScreen(
             CardBox {
                 Step("Screen calls", "Make this your caller ID and spam app", access.screening, onScreening)
                 RowDivider()
-                Step("Know your people", "Contacts and numbers you've called ring through", access.history, onHistory)
+                Step("Know your people", "Contacts and numbers you've called ring through. \"Phone\" lets it hang up spam", access.history, onHistory)
                 RowDivider()
                 Step("Read notifications", "For names Pixel recognizes and delivery alerts", access.notifications, onNotifications)
             }

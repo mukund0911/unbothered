@@ -165,6 +165,17 @@ class CallerNameTest {
         ).forEach { assertFalse(it.toString(), CallerName.looksReal(it)) }
     }
 
+    @Test fun placesAreNotNames() {
+        // What a caller-ID screen may show before Google's lookup finishes.
+        listOf("Toronto, ON", "Montreal, QC", "Minnesota", "Quebec", "New York", "Toronto, Ontario", "Canada")
+            .forEach { assertFalse(it, CallerName.looksReal(it)) }
+    }
+
+    @Test fun pixelSpamLabelsFromRealCalls() {
+        // Exactly as they appeared in the app on a Pixel.
+        listOf("Scam Likely", "Potential Spam").forEach { assertTrue(it, CallerName.isSpamLabel(it)) }
+    }
+
     @Test fun spamLabels() {
         listOf("Suspected spam caller", "Spam", "Scam Likely", "Spam Risk", "Potential Spam", "Likely spam · (206) 555-0182",
             "Telemarketer", "Robocall", "Fraud risk")

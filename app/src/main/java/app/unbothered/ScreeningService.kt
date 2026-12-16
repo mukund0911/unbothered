@@ -105,6 +105,13 @@ class ScreeningService : CallScreeningService() {
                     ftcDebt = ftc?.debt ?: false,
                 ),
             )
+            val took = if (d.creationTimeMillis > 0) System.currentTimeMillis() - d.creationTimeMillis else -1
+            val what = when (decision.action) {
+                Action.RING -> "ring"
+                Action.DECLINE -> "decline"
+                Action.SILENT -> if (decision.ringAfterCheck || decision.upgradeOnName) "silent, may ring after Pixel check" else "silent"
+            }
+            Store.event(this, now, "Unbothered decided: $what" + if (took >= 0) " (in $took ms)" else "")
         }
 
         return when (decision.action) {

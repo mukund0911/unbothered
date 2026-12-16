@@ -20,6 +20,22 @@ object CallerName {
         "united states", "usa", "calling", "screening", "call screen", "nomorobo", "likely", "potential",
     )
 
+    // Places a caller-ID screen may show before (or instead of) a name.
+    private val PLACES = listOf(
+        "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware",
+        "district of columbia", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa",
+        "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota",
+        "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey",
+        "new mexico", "new york", "north carolina", "north dakota", "ohio", "oklahoma", "oregon",
+        "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah",
+        "vermont", "virginia", "washington", "west virginia", "wisconsin", "wyoming", "puerto rico",
+        "ontario", "quebec", "british columbia", "alberta", "manitoba", "saskatchewan", "nova scotia",
+        "new brunswick", "newfoundland", "prince edward island", "yukon", "nunavut", "northwest territories",
+        "canada", "mexico", "united kingdom", "india",
+    )
+
+    private val CA_PROVINCES = setOf("ON", "QC", "BC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "YT", "NT", "NU")
+
     private val US_STATES = setOf(
         "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN",
         "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH",
@@ -43,12 +59,18 @@ object CallerName {
         if (n.count { it.isDigit() } >= 5) return false
         val joined = words(n)
         if (hasPhrase(joined, SPAM) || hasPhrase(joined, GENERIC)) return false
+        // Just a place: "Minnesota", "Quebec", "New York".
+        if (joined in PLACES) return false
 
         // Carrier location-only names: "SEATTLE WA", "Seattle, WA". "CO" and "IN" are skipped:
         // they end plenty of business names ("ACME PLUMBING CO").
         val parts = n.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
         val last = parts.lastOrNull()?.uppercase()
-        if (parts.size in 2..4 && last != null && last.length == 2 && last in US_STATES && last != "CO" && last != "IN") return false
+        if (parts.size in 2..4 && last != null && last.length == 2 && last != "CO" && last != "IN" &&
+            (last in US_STATES || last in CA_PROVINCES)
+        ) return false
+        // "Toronto, Ontario", "Springfield, Illinois".
+        if (n.contains(",") && PLACES.any { joined.endsWith(" $it") }) return false
         return true
     }
 }

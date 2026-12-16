@@ -21,11 +21,17 @@ data class CallRecord(
     val verification: String = "", // caller ID check result
     val ftcReports: Int = 0,
     val ftcDebt: Boolean = false,
+    val hungUp: Boolean = false,   // Unbothered ended the call after Pixel labeled it spam
+    val events: List<Event> = emptyList(),
 ) {
+    /** One step in the call's timeline: milliseconds after the call arrived, and what happened. */
+    data class Event(val at: Long, val text: String)
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("n", number).put("a", action.name).put("r", reason.name)
         .put("cn", carrierName).put("pn", pixelName).put("px", pixelRaw).put("v", verification)
-        .put("fr", ftcReports).put("fd", ftcDebt)
+        .put("fr", ftcReports).put("fd", ftcDebt).put("hu", hungUp)
+        .put("ev", JSONArray().also { a -> events.forEach { a.put(JSONArray().put(it.at).put(it.text)) } })
 
     companion object {
         fun fromJson(o: JSONObject) = CallRecord(
@@ -39,6 +45,10 @@ data class CallRecord(
             verification = o.optString("v"),
             ftcReports = o.optInt("fr"),
             ftcDebt = o.optBoolean("fd"),
+            hungUp = o.optBoolean("hu"),
+            events = o.optJSONArray("ev")?.let { a ->
+                (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { Event(it.optLong(0), it.optString(1)) } }
+            }.orEmpty(),
         )
     }
 }
@@ -56,6 +66,7 @@ object Store {
     private const val KEY_EXPECTED = "expected_calls"
     private const val KEY_NAMES = "recognized_names"
     private const val KEY_FTC = "use_ftc"
+    private const val KEY_HANG_UP = "hang_up_spam"
     private const val KEY_ONBOARDED = "onboarded_v2"
     private const val KEY_TRUSTED = "trusted"
     private const val KEY_BLOCKED = "blocked"
@@ -81,6 +92,7 @@ object Store {
             expectedCalls = p.getBoolean(KEY_EXPECTED, true),
             recognizedNamesRing = p.getBoolean(KEY_NAMES, true),
             useFtc = p.getBoolean(KEY_FTC, true),
+            hangUpSpam = p.getBoolean(KEY_HANG_UP, true),
         )
     }
 
@@ -91,6 +103,7 @@ object Store {
     fun setExpectedCalls(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_EXPECTED, v).apply()
     fun setRecognizedNames(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_NAMES, v).apply()
     fun setUseFtc(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_FTC, v).apply()
+    fun setHangUpSpam(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_HANG_UP, v).apply()
 
     fun onboarded(c: Context) = prefs(c).getBoolean(KEY_ONBOARDED, false)
     fun setOnboarded(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_ONBOARDED, v).apply()
@@ -159,6 +172,11 @@ object Store {
                 return
             }
         }
+    }
+
+    /** Adds a step to a call's timeline (kept to the first 40 steps). */
+    fun event(c: Context, id: Long, text: String) = update(c, id) { r ->
+        if (r.events.size >= 40) r else r.copy(events = r.events + CallRecord.Event(System.currentTimeMillis() - id, text))
     }
 
     @Synchronized

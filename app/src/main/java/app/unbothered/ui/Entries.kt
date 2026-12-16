@@ -39,7 +39,8 @@ fun reasonText(r: CallRecord): String = when (r.reason) {
     Reason.REPEAT_CALLER -> "Second call within 5 minutes, and Pixel didn't flag it"
     Reason.EXPECTED_CALL -> "A ride or delivery was in progress, and Pixel didn't flag it"
     Reason.RECOGNIZED_NAME -> "Recognized as ${displayName(r).ifEmpty { "a real caller" }}"
-    Reason.PIXEL_SPAM -> "Pixel labeled it as spam, so it stayed silent. This number is declined from now on"
+    Reason.PIXEL_SPAM -> if (r.hungUp) "Pixel labeled it as spam, so Unbothered hung up. Declined from now on"
+        else "Pixel labeled it as spam. This number is declined from now on"
     Reason.FTC_ONCE -> "Reported to the FTC once this month"
     Reason.PRIVATE_NUMBER -> "Private number"
     Reason.UNKNOWN -> "Unknown number"
@@ -52,11 +53,18 @@ fun actionTag(r: CallRecord): Pair<String, TagKind> = when (r.action) {
 }
 
 fun outcomeText(o: History.Result?, r: CallRecord): String? {
+    if (r.hungUp) return "Hung up by Unbothered"
     o ?: return null
     return when (o.outcome) {
         History.Outcome.ANSWERED -> "You answered" + if (o.seconds > 0) " · ${duration(o.seconds)}" else ""
         History.Outcome.MISSED -> "Missed"
-        History.Outcome.DECLINED -> if (r.action == Action.DECLINE) null else "Declined by Pixel"
+        // A hang-up shows in the call history as a declined call too.
+        History.Outcome.YOU_DECLINED -> "You declined"
+        History.Outcome.BLOCKED -> when {
+            r.action == Action.DECLINE -> null
+            o.blockedBy != null && !o.blockedBy.contains("Unbothered", true) -> "Blocked by ${o.blockedBy}"
+            else -> "Blocked by Pixel"
+        }
         History.Outcome.VOICEMAIL -> "Left a voicemail"
         History.Outcome.UNKNOWN -> null
     }
